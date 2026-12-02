@@ -1,14 +1,14 @@
 use std::collections::BTreeSet;
 
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HANDLE, HWND};
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
 use windows::Win32::UI::WindowsAndMessaging::SM_CXSMICON;
 
 use crate::autostart_request::AutostartRequest;
 use crate::render::{IconSpec, TaskbarTheme, battery_icon, power_icon, temperature_icon};
 use crate::sensors::{
-    BluetoothDevice, ConnectionState, CpuPowerSensor, CpuTemperatureSensor, TemperatureReading,
-    Watts, scan_bluetooth_devices,
+    BluetoothDevice, ChargingState, ConnectionState, CpuPowerSensor, CpuTemperatureSensor,
+    HidPpBatteries, TemperatureReading, Watts, scan_bluetooth_devices,
 };
 use crate::tray::{MenuCommand, MenuEntry, TrayIconId, TrayIcons};
 use crate::win::{Autostart, SingleInstance, debug_log, is_access_denied, run_self_elevated};
@@ -22,6 +22,9 @@ pub struct App {
     temperature: TemperatureReading,
     power: Option<Watts>,
     devices: Vec<BluetoothDevice>,
+    /// Fresh level and charging state straight from Logitech devices; Windows' cached level
+    /// is the fallback for every other device.
+    hidpp: HidPpBatteries,
     /// `None` when the executable path is unknown; the menu then has no autostart item.
     autostart: Option<Autostart>,
     /// Held for the app's lifetime; dropping it lets a relaunched instance start.
@@ -45,6 +48,7 @@ impl App {
             power_sensor,
             power: None,
             devices: Vec::new(),
+            hidpp: HidPpBatteries::default(),
             autostart,
             _instance: instance,
         }
@@ -62,7 +66,21 @@ impl App {
             // Keep the previous list: a transient enumeration failure should not blank the tray.
             Err(error) => debug_log(&format!("Bluetooth scan failed: {error:#}")),
         }
+        // Replies arrive later through `on_device_io`; until then the previous readings stay.
+        self.hidpp.refresh();
         self.show_bluetooth_icons();
+    }
+
+    /// Handles the message loop should wait on next to window messages.
+    pub fn wait_handles(&self) -> Vec<HANDLE> {
+        self.hidpp.wait_handles()
+    }
+
+    /// One of [`Self::wait_handles`] was signalled: a device replied or reported a change.
+    pub fn on_device_io(&mut self) {
+        if self.hidpp.receive() {
+            self.show_bluetooth_icons();
+        }
     }
 
     /// Theme or display settings changed: colours or icon size may differ now.
@@ -158,16 +176,23 @@ impl App {
         let size = icon_size();
         let mut shown = BTreeSet::new();
         for device in &self.devices {
-            let (ConnectionState::Connected, Some(level)) = (device.connection, device.battery)
-            else {
+            let reading = self.hidpp.reading(device.address);
+            let level = reading.and_then(|reading| reading.level).or(device.battery);
+            let (ConnectionState::Connected, Some(level)) = (device.connection, level) else {
                 continue;
             };
+            // Devices without HID++ cannot tell; showing them as discharging is the safe default.
+            let charging = reading.map_or(ChargingState::Discharging, |reading| reading.charging);
             let id = TrayIconId::bluetooth(device.address);
             shown.insert(id);
-            let tooltip = format!("{}: {level}", device.name);
+            let tooltip = match charging {
+                ChargingState::Discharging => format!("{}: {level}", device.name),
+                ChargingState::Charging => format!("{}: {level}, charging", device.name),
+                ChargingState::Full => format!("{}: {level}, charged", device.name),
+            };
             if let Err(error) = self.icons.show(
                 id,
-                battery_icon(level, device.kind, self.theme),
+                battery_icon(level, device.kind, charging, self.theme),
                 tooltip,
                 size,
             ) {

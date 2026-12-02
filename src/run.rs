@@ -2,17 +2,20 @@ use std::cell::{Cell, RefCell};
 
 use anyhow::{Context, Result, bail};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{WAIT_FAILED, WAIT_OBJECT_0};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::INFINITE;
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Shell::NIN_SELECT;
 use windows::Win32::UI::WindowsAndMessaging::{
     ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-    GetMessageW, MSG, MSGFLT_ALLOW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
-    SetCoalescableTimer, TranslateMessage, WINDOW_EX_STYLE, WM_CONTEXTMENU, WM_DESTROY,
-    WM_DISPLAYCHANGE, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_OVERLAPPED,
+    MSG, MSGFLT_ALLOW, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_REMOVE, PeekMessageW,
+    PostQuitMessage, QS_ALLINPUT, RegisterClassW, RegisterWindowMessageW, SetCoalescableTimer,
+    TranslateMessage, WINDOW_EX_STYLE, WM_CONTEXTMENU, WM_DESTROY, WM_DISPLAYCHANGE, WM_QUIT,
+    WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_OVERLAPPED,
 };
 use windows::core::w;
 
@@ -91,19 +94,39 @@ fn run_window(instance: SingleInstance) -> Result<()> {
     start_timer(hwnd, CPU_TIMER, CPU_INTERVAL_MS)?;
     start_timer(hwnd, BLUETOOTH_TIMER, BLUETOOTH_INTERVAL_MS)?;
 
+    run_message_loop()
+}
+
+/// Dispatches window messages and, in between, completions of device I/O, all on this thread.
+fn run_message_loop() -> Result<()> {
     let mut message = MSG::default();
     loop {
-        match unsafe { GetMessageW(&mut message, None, 0, 0) }.0 {
-            0 => return Ok(()),
-            -1 => bail!(
-                "GetMessageW failed: {}",
+        // The handles belong to the app and stay open during the wait: only this thread,
+        // after the wait returns, can close them.
+        let handles = with_app(|app| app.wait_handles()).unwrap_or_default();
+        let result = unsafe {
+            MsgWaitForMultipleObjectsEx(Some(&handles), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
+        };
+        if result == WAIT_FAILED {
+            bail!(
+                "MsgWaitForMultipleObjectsEx failed: {}",
                 windows::core::Error::from_thread()
-            ),
-            _ => unsafe {
+            );
+        }
+        let signalled = result.0.wrapping_sub(WAIT_OBJECT_0.0) as usize;
+        if signalled < handles.len() {
+            with_app(App::on_device_io);
+            continue;
+        }
+        while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
+            if message.message == WM_QUIT {
+                return Ok(());
+            }
+            unsafe {
                 // TranslateMessage only reports whether it produced a character message.
                 let _translated = TranslateMessage(&message);
                 DispatchMessageW(&message);
-            },
+            }
         }
     }
 }

@@ -1,7 +1,7 @@
 //! Maps sensor readings to icon specs: what to draw and in which colours.
 
 use super::{IconSpec, Rgb, Symbol, TaskbarTheme};
-use crate::sensors::{BatteryLevel, DeviceKind, TemperatureReading, Watts};
+use crate::sensors::{BatteryLevel, ChargingState, DeviceKind, TemperatureReading, Watts};
 
 const PLACEHOLDER: &str = "--";
 
@@ -15,6 +15,7 @@ struct Colors {
     muted: Rgb,
     track: Rgb,
     power: Rgb,
+    charging: Rgb,
     warning: Rgb,
     critical: Rgb,
 }
@@ -26,6 +27,7 @@ fn colors(theme: TaskbarTheme) -> Colors {
             muted: Rgb::hex(0x8A8A8A),
             track: Rgb::hex(0x505A66),
             power: Rgb::hex(0x7CD2FF),
+            charging: Rgb::hex(0x6CCB5F),
             warning: Rgb::hex(0xFFC83D),
             critical: Rgb::hex(0xFF5F5F),
         },
@@ -34,6 +36,7 @@ fn colors(theme: TaskbarTheme) -> Colors {
             muted: Rgb::hex(0x7A7A7A),
             track: Rgb::hex(0xC4C8CC),
             power: Rgb::hex(0x005FB8),
+            charging: Rgb::hex(0x0F7B0F),
             warning: Rgb::hex(0x9D5D00),
             critical: Rgb::hex(0xC42B1C),
         },
@@ -68,10 +71,17 @@ pub fn power_icon(power: Option<Watts>, theme: TaskbarTheme) -> IconSpec {
 }
 
 /// The device symbol stays neutral; the ring shows the level and turns amber, then red, when
-/// the battery runs low.
-pub fn battery_icon(level: BatteryLevel, kind: DeviceKind, theme: TaskbarTheme) -> IconSpec {
+/// the battery runs low, and green while the device is on its charger.
+pub fn battery_icon(
+    level: BatteryLevel,
+    kind: DeviceKind,
+    charging: ChargingState,
+    theme: TaskbarTheme,
+) -> IconSpec {
     let colors = colors(theme);
-    let fill = if level.percent() <= LOW_BATTERY_PERCENT {
+    let fill = if charging != ChargingState::Discharging {
+        colors.charging
+    } else if level.percent() <= LOW_BATTERY_PERCENT {
         colors.critical
     } else if level.percent() <= MEDIUM_BATTERY_PERCENT {
         colors.warning
@@ -177,7 +187,12 @@ mod tests {
     #[test]
     fn battery_ring_shows_device_and_level() {
         let theme = TaskbarTheme::Dark;
-        let spec = battery_icon(battery(95), DeviceKind::Mouse, theme);
+        let spec = battery_icon(
+            battery(95),
+            DeviceKind::Mouse,
+            ChargingState::Discharging,
+            theme,
+        );
 
         assert_eq!(
             spec,
@@ -193,7 +208,12 @@ mod tests {
 
     #[test]
     fn unknown_device_shows_bluetooth_symbol() {
-        let spec = battery_icon(battery(50), DeviceKind::Other, TaskbarTheme::Dark);
+        let spec = battery_icon(
+            battery(50),
+            DeviceKind::Other,
+            ChargingState::Discharging,
+            TaskbarTheme::Dark,
+        );
 
         assert!(matches!(
             spec,
@@ -216,11 +236,44 @@ mod tests {
             (0, colors(theme).critical),
         ];
         for (percent, expected) in cases {
-            let spec = battery_icon(battery(percent), DeviceKind::Keyboard, theme);
+            let spec = battery_icon(
+                battery(percent),
+                DeviceKind::Keyboard,
+                ChargingState::Discharging,
+                theme,
+            );
             let IconSpec::Ring { fill, .. } = spec else {
                 panic!("expected a ring icon");
             };
             assert_eq!(fill, expected, "{percent}%");
         }
+    }
+
+    fn ring_fill(spec: IconSpec) -> Rgb {
+        let IconSpec::Ring { fill, .. } = spec else {
+            panic!("expected a ring icon, got {spec:?}");
+        };
+        fill
+    }
+
+    #[test]
+    fn charging_ring_is_green_even_when_low() {
+        let theme = TaskbarTheme::Dark;
+        let spec = battery_icon(
+            battery(10),
+            DeviceKind::Keyboard,
+            ChargingState::Charging,
+            theme,
+        );
+
+        assert_eq!(ring_fill(spec), colors(theme).charging);
+    }
+
+    #[test]
+    fn fully_charged_device_on_charger_stays_green() {
+        let theme = TaskbarTheme::Light;
+        let spec = battery_icon(battery(100), DeviceKind::Mouse, ChargingState::Full, theme);
+
+        assert_eq!(ring_fill(spec), colors(theme).charging);
     }
 }

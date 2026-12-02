@@ -1,15 +1,16 @@
 use anyhow::{Result, bail};
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
-    CM_GETIDLIST_FILTER_ENUMERATOR, CM_GETIDLIST_FILTER_PRESENT, CM_Get_DevNode_PropertyW,
-    CM_Get_Device_ID_List_SizeW, CM_Get_Device_ID_ListW, CM_LOCATE_DEVNODE_NORMAL,
-    CM_Locate_DevNodeW, CR_BUFFER_SMALL, CR_SUCCESS,
+    CM_GET_DEVICE_INTERFACE_LIST_PRESENT, CM_GETIDLIST_FILTER_ENUMERATOR,
+    CM_GETIDLIST_FILTER_PRESENT, CM_Get_DevNode_PropertyW, CM_Get_Device_ID_List_SizeW,
+    CM_Get_Device_ID_ListW, CM_Get_Device_Interface_List_SizeW, CM_Get_Device_Interface_ListW,
+    CM_LOCATE_DEVNODE_NORMAL, CM_Locate_DevNodeW, CR_BUFFER_SMALL, CR_SUCCESS,
 };
 use windows::Win32::Devices::Properties::{
     DEVPROP_TYPE_BOOLEAN, DEVPROP_TYPE_BYTE, DEVPROP_TYPE_STRING, DEVPROP_TYPE_STRING_LIST,
     DEVPROPTYPE,
 };
 use windows::Win32::Foundation::DEVPROPKEY;
-use windows::core::HSTRING;
+use windows::core::{GUID, HSTRING, PCWSTR};
 
 use super::multi_sz::parse_multi_sz;
 use super::wide_text::{string_from_le_bytes, utf16_units};
@@ -44,6 +45,48 @@ pub fn present_device_ids(enumerator: &str) -> Result<Vec<String>> {
         return Ok(parse_multi_sz(&buffer));
     }
     bail!("device list for {enumerator} kept changing while being read")
+}
+
+/// Paths of present device interfaces of a class (e.g. every HID collection), ready for
+/// `CreateFile`.
+pub fn present_interface_paths(class: &GUID) -> Result<Vec<String>> {
+    for _ in 0..LIST_ATTEMPTS {
+        let mut length = 0u32;
+        let status = unsafe {
+            CM_Get_Device_Interface_List_SizeW(
+                &mut length,
+                class,
+                PCWSTR::null(),
+                CM_GET_DEVICE_INTERFACE_LIST_PRESENT,
+            )
+        };
+        if status != CR_SUCCESS {
+            bail!(
+                "CM_Get_Device_Interface_List_SizeW failed with CONFIGRET {}",
+                status.0
+            );
+        }
+        let mut buffer = vec![0u16; length as usize];
+        let status = unsafe {
+            CM_Get_Device_Interface_ListW(
+                class,
+                PCWSTR::null(),
+                &mut buffer,
+                CM_GET_DEVICE_INTERFACE_LIST_PRESENT,
+            )
+        };
+        if status == CR_BUFFER_SMALL {
+            continue;
+        }
+        if status != CR_SUCCESS {
+            bail!(
+                "CM_Get_Device_Interface_ListW failed with CONFIGRET {}",
+                status.0
+            );
+        }
+        return Ok(parse_multi_sz(&buffer));
+    }
+    bail!("device interface list kept changing while being read")
 }
 
 /// Handle to a device node in the configuration manager tree.

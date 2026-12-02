@@ -15,7 +15,9 @@ and never needs a window.
   keyboards and classic headsets alike. The symbol tells which device it is (headphones, mouse,
   keyboard, gamepad, otherwise the Bluetooth sign), the ring around it fills with the charge and
   turns amber at 40% and red at 20%, so a dying battery is noticed before the device goes quiet.
-  Icons appear and disappear as devices connect and disconnect. Reading the level never opens a
+  Icons appear and disappear as devices connect and disconnect. Logitech mice and keyboards
+  also tell when they are on the charger: the ring turns green, and the level comes straight
+  from the device, fresher than the one Windows caches. Reading the level never opens an extra
   connection to the device, so watching it costs the device no battery.
 - **CPU temperature** in °C — white normally, amber from 75 °C, red from 90 °C.
 - **CPU package power** in W — the whole processor's draw, handy to see what a background task

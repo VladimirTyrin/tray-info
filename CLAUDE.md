@@ -7,7 +7,9 @@ Windows tray app (Rust, plain Win32 via the `windows` crate) that shows numeric 
 - CPU package power.
 
 Priorities: it must work reliably and stay cheap — no async runtime, no GUI framework, no
-background threads of our own. One UI thread, a hidden window, two coalescable timers.
+background threads of our own. One UI thread, a hidden window, two coalescable timers; device
+I/O is overlapped and its completion events are waited on next to window messages
+(`MsgWaitForMultipleObjectsEx` in `run.rs`).
 
 ## Commands
 
@@ -32,7 +34,8 @@ running `tray-info.exe` first. Diagnostics go to `OutputDebugString` (view with 
   procedure, timers, message loop, menu command handling.
 - `src/app.rs` — `App`: sensors, latest readings, which tray icons to show, menu contents.
 - `src/sensors/` — data sources and domain types (`BatteryLevel`, `BluetoothAddress`,
-  `Celsius`, `Watts`, `TemperatureReading`, …).
+  `Celsius`, `Watts`, `TemperatureReading`, `ChargingState`, …). `unified_battery.rs` is the
+  pure HID++ protocol; `hidpp_batteries.rs` keeps one channel per connected Logitech device.
 - `src/render/` — icon look: `palette.rs` maps readings to an `IconSpec` — `Ring` (Segoe Fluent
   Icons device symbol inside a level ring, for batteries) or `Reading` (small symbol top-left,
   12 px Tahoma digits bottom-right, like Core Temp's, for CPU readings); `icon_painter.rs`
@@ -41,8 +44,9 @@ running `tray-info.exe` first. Diagnostics go to `OutputDebugString` (view with 
   family name ("Segoe UI Light"), not by `lfWeight`.
 - `src/tray/` — `Shell_NotifyIcon` wrappers, stable icon ids, popup menu (actions only; readings
   live in the tooltips).
-- `src/win/` — thin safe wrappers: configuration manager (`DevNode`), PDH counters, WMI method
-  calls, autostart (Task Scheduler logon task with highest privileges), single instance mutex,
+- `src/win/` — thin safe wrappers: configuration manager (`DevNode`, device interface lists),
+  overlapped HID I/O (`HidDevice`, `OverlappedTransfer`), PDH counters, WMI method calls,
+  autostart (Task Scheduler logon task with highest privileges), single instance mutex,
   elevation relaunch, debug log.
 - `src/autostart_request.rs` — `--set-autostart on|off <user>`: registering an elevated task
   needs admin rights, so the unelevated app starts an elevated copy of itself with this request;
@@ -53,12 +57,15 @@ running `tray-info.exe` first. Diagnostics go to `OutputDebugString` (view with 
 | Metric | Source | Rights |
 |---|---|---|
 | BT battery | `DEVPKEY_Bluetooth_Battery` `{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2` on `BTHLE\DEV_*` nodes (BLE) and on `BTHENUM\{profile}_…_<addr>_C00000000` nodes (classic HFP headsets); connected flag `{83DA6326-97A6-4088-9453-A1923F573B29} 15`; name `DEVPKEY_Device_FriendlyName`; device type `DEVPKEY_DeviceContainer_Category` (`Input.Mouse`, `Communication.Headset.Bluetooth`, …) on the device node | user |
+| BT battery + charging (Logitech) | HID++ 2.0 over the vendor HID collection (usage page `0xFF43`, 20-byte reports) of `HID\{00001812-…}_Dev_VID&02046d_…_<addr>&ColNN`: root `getFeature(0x1004)` → `UNIFIED_BATTERY.getStatus` (percent, level range, charging state) plus the status events the device sends itself; fallback to the row above | user |
 | CPU power | PDH `\Energy Meter(*)\Power`, instance `RAPL_Package<N>_PKG`, milliwatts (EMI driver) | user |
 | CPU temp | `root\WMI` `LENOVO_OTHER_METHOD.GetFeatureValue(IDs=0x05040000)` → `value` (Lenovo Legion EC, 2022+ models); fallback `LENOVO_GAMEZONE_DATA.GetCPUTemp` → `Data` for older models (newer ones answer 0 there) | admin |
 
 Windows has no unprivileged, generic CPU temperature API: ACPI thermal zones are often missing
 and MSR access needs a kernel driver. Other vendors/machines need their own `CpuTemperatureSensor`
 variant. Reading BT battery never opens GATT connections, so it does not drain device batteries.
+HID++ uses the HID collection Windows already keeps open for the connected device; replies are
+tagged with a software id, so it coexists with Logi Options+.
 
 When running elevated, `ChangeWindowMessageFilterEx` must allow the tray callback message and
 `TaskbarCreated`, otherwise UIPI drops Explorer's messages.
