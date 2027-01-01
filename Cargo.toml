@@ -2,11 +2,12 @@
 name = "tray-info"
 version = "0.2.0"
 edition = "2024"
-description = "Windows tray indicators: Bluetooth battery levels, CPU temperature and CPU package power"
+description = "Windows tray indicators: Bluetooth battery levels, CPU and GPU temperature, CPU package power"
 
 [dependencies]
 anyhow = "1.0.104"
 windows = { version = "0.62.2", features = [
+    "Wdk_Graphics_Direct3D",
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_HumanInterfaceDevice",
     "Win32_Devices_Properties",

@@ -7,6 +7,7 @@ pub enum Symbol {
     Gamepad,
     Bluetooth,
     Thermometer,
+    GraphicsCard,
     Lightning,
 }
 
@@ -19,6 +20,7 @@ impl Symbol {
             Self::Gamepad => "\u{E7FC}",
             Self::Bluetooth => "\u{E702}",
             Self::Thermometer => "\u{E9CA}",
+            Self::GraphicsCard => "\u{F211}",
             Self::Lightning => "\u{E945}",
         }
     }

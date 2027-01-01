@@ -1,14 +1,26 @@
 //! Maps sensor readings to icon specs: what to draw and in which colours.
 
 use super::{IconSpec, Rgb, Symbol, TaskbarTheme};
-use crate::sensors::{BatteryLevel, ChargingState, DeviceKind, TemperatureReading, Watts};
+use crate::sensors::{BatteryLevel, Celsius, ChargingState, DeviceKind, TemperatureReading, Watts};
 
 const PLACEHOLDER: &str = "--";
 
-const WARM_CELSIUS: f64 = 75.0;
-const HOT_CELSIUS: f64 = 90.0;
+const CPU_LIMITS: TemperatureLimits = TemperatureLimits {
+    warm: Celsius(75.0),
+    hot: Celsius(90.0),
+};
+/// GPUs throttle earlier than CPUs, typically at 83–87 °C, so red has to start below that.
+const GPU_LIMITS: TemperatureLimits = TemperatureLimits {
+    warm: Celsius(75.0),
+    hot: Celsius(85.0),
+};
 const LOW_BATTERY_PERCENT: u8 = 20;
 const MEDIUM_BATTERY_PERCENT: u8 = 40;
+
+struct TemperatureLimits {
+    warm: Celsius,
+    hot: Celsius,
+}
 
 struct Colors {
     foreground: Rgb,
@@ -43,22 +55,35 @@ fn colors(theme: TaskbarTheme) -> Colors {
     }
 }
 
-pub fn temperature_icon(reading: TemperatureReading, theme: TaskbarTheme) -> IconSpec {
+pub fn cpu_temperature_icon(reading: TemperatureReading, theme: TaskbarTheme) -> IconSpec {
+    temperature_icon(reading, Symbol::Thermometer, CPU_LIMITS, theme)
+}
+
+pub fn gpu_temperature_icon(reading: TemperatureReading, theme: TaskbarTheme) -> IconSpec {
+    temperature_icon(reading, Symbol::GraphicsCard, GPU_LIMITS, theme)
+}
+
+fn temperature_icon(
+    reading: TemperatureReading,
+    symbol: Symbol,
+    limits: TemperatureLimits,
+    theme: TaskbarTheme,
+) -> IconSpec {
     let colors = colors(theme);
     match reading {
         TemperatureReading::Value(celsius) => {
-            let color = if celsius.0 >= HOT_CELSIUS {
+            let color = if celsius >= limits.hot {
                 colors.critical
-            } else if celsius.0 >= WARM_CELSIUS {
+            } else if celsius >= limits.warm {
                 colors.warning
             } else {
                 colors.foreground
             };
-            reading_icon(Symbol::Thermometer, format!("{:.0}", celsius.0), color)
+            reading_icon(symbol, format!("{:.0}", celsius.0), color)
         }
         TemperatureReading::NeedsElevation
         | TemperatureReading::Unavailable
-        | TemperatureReading::Unsupported => placeholder(Symbol::Thermometer, &colors),
+        | TemperatureReading::Unsupported => placeholder(symbol, &colors),
     }
 }
 
@@ -122,7 +147,6 @@ fn placeholder(symbol: Symbol, colors: &Colors) -> IconSpec {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sensors::Celsius;
 
     fn battery(percent: u8) -> BatteryLevel {
         BatteryLevel::new(percent).expect("valid test level")
@@ -138,7 +162,7 @@ mod tests {
     #[test]
     fn temperature_shows_rounded_degrees_with_thermometer() {
         let theme = TaskbarTheme::Dark;
-        let spec = temperature_icon(TemperatureReading::Value(Celsius(71.6)), theme);
+        let spec = cpu_temperature_icon(TemperatureReading::Value(Celsius(71.6)), theme);
 
         assert_eq!(
             spec,
@@ -153,15 +177,45 @@ mod tests {
     #[test]
     fn hot_cpu_is_highlighted_as_critical() {
         let theme = TaskbarTheme::Dark;
-        let spec = temperature_icon(TemperatureReading::Value(Celsius(95.0)), theme);
+        let spec = cpu_temperature_icon(TemperatureReading::Value(Celsius(95.0)), theme);
 
         assert_eq!(number_of(spec).1, colors(theme).critical);
     }
 
     #[test]
+    fn gpu_temperature_has_its_own_symbol() {
+        let theme = TaskbarTheme::Dark;
+        let spec = gpu_temperature_icon(TemperatureReading::Value(Celsius(61.7)), theme);
+
+        assert_eq!(
+            spec,
+            IconSpec::Reading {
+                symbol: Symbol::GraphicsCard,
+                text: "62".to_owned(),
+                color: colors(theme).foreground,
+            }
+        );
+    }
+
+    #[test]
+    fn gpu_turns_critical_at_a_lower_temperature_than_cpu() {
+        let theme = TaskbarTheme::Dark;
+        let reading = TemperatureReading::Value(Celsius(86.0));
+
+        assert_eq!(
+            number_of(gpu_temperature_icon(reading, theme)).1,
+            colors(theme).critical
+        );
+        assert_eq!(
+            number_of(cpu_temperature_icon(reading, theme)).1,
+            colors(theme).warning
+        );
+    }
+
+    #[test]
     fn missing_temperature_shows_muted_placeholder() {
         let theme = TaskbarTheme::Light;
-        let spec = temperature_icon(TemperatureReading::NeedsElevation, theme);
+        let spec = cpu_temperature_icon(TemperatureReading::NeedsElevation, theme);
 
         assert_eq!(
             number_of(spec),

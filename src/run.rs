@@ -26,9 +26,10 @@ use crate::win::{
     Autostart, InstanceWait, SingleInstance, WAIT_FOR_PREVIOUS_FLAG, debug_log, relaunch_elevated,
 };
 
-const CPU_TIMER: usize = 1;
+/// CPU and GPU readings.
+const PROCESSOR_TIMER: usize = 1;
 const BLUETOOTH_TIMER: usize = 2;
-const CPU_INTERVAL_MS: u32 = 2_000;
+const PROCESSOR_INTERVAL_MS: u32 = 2_000;
 /// Battery levels change slowly and Windows itself refreshes them rarely.
 const BLUETOOTH_INTERVAL_MS: u32 = 15_000;
 /// Lets Windows batch our wake-ups with other timers to save power; the values are not urgent.
@@ -87,11 +88,11 @@ fn run_window(instance: SingleInstance) -> Result<()> {
     allow_shell_messages(hwnd);
 
     let mut app = App::new(hwnd, instance);
-    app.refresh_cpu();
+    app.refresh_processors();
     app.refresh_bluetooth();
     APP.with_borrow_mut(|slot| *slot = Some(app));
 
-    start_timer(hwnd, CPU_TIMER, CPU_INTERVAL_MS)?;
+    start_timer(hwnd, PROCESSOR_TIMER, PROCESSOR_INTERVAL_MS)?;
     start_timer(hwnd, BLUETOOTH_TIMER, BLUETOOTH_INTERVAL_MS)?;
 
     run_message_loop()
@@ -209,7 +210,7 @@ unsafe extern "system" fn window_proc(
     match message {
         WM_TIMER => {
             match wparam.0 {
-                CPU_TIMER => with_app(App::refresh_cpu),
+                PROCESSOR_TIMER => with_app(App::refresh_processors),
                 BLUETOOTH_TIMER => with_app(App::refresh_bluetooth),
                 _ => None,
             };

@@ -5,10 +5,12 @@ use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
 use windows::Win32::UI::WindowsAndMessaging::SM_CXSMICON;
 
 use crate::autostart_request::AutostartRequest;
-use crate::render::{IconSpec, TaskbarTheme, battery_icon, power_icon, temperature_icon};
+use crate::render::{
+    IconSpec, TaskbarTheme, battery_icon, cpu_temperature_icon, gpu_temperature_icon, power_icon,
+};
 use crate::sensors::{
     BluetoothDevice, ChargingState, ConnectionState, CpuPowerSensor, CpuTemperatureSensor,
-    HidPpBatteries, TemperatureReading, Watts, scan_bluetooth_devices,
+    GpuTemperatureSensor, HidPpBatteries, TemperatureReading, Watts, scan_bluetooth_devices,
 };
 use crate::tray::{MenuCommand, MenuEntry, TrayIconId, TrayIcons};
 use crate::win::{Autostart, SingleInstance, debug_log, is_access_denied, run_self_elevated};
@@ -17,9 +19,11 @@ use crate::win::{Autostart, SingleInstance, debug_log, is_access_denied, run_sel
 pub struct App {
     theme: TaskbarTheme,
     icons: TrayIcons,
-    temperature_sensor: CpuTemperatureSensor,
+    cpu_temperature_sensor: CpuTemperatureSensor,
+    gpu_temperature_sensor: GpuTemperatureSensor,
     power_sensor: Option<CpuPowerSensor>,
-    temperature: TemperatureReading,
+    cpu_temperature: TemperatureReading,
+    gpu_temperature: TemperatureReading,
     power: Option<Watts>,
     devices: Vec<BluetoothDevice>,
     /// Fresh level and charging state straight from Logitech devices; Windows' cached level
@@ -33,18 +37,21 @@ pub struct App {
 
 impl App {
     pub fn new(hwnd: HWND, instance: SingleInstance) -> Self {
+        let mut gpu_temperature_sensor = GpuTemperatureSensor::default();
         let power_sensor = CpuPowerSensor::open()
             .inspect_err(|error| debug_log(&format!("CPU power unsupported: {error:#}")))
             .ok();
-        let temperature_sensor = CpuTemperatureSensor::open();
+        let cpu_temperature_sensor = CpuTemperatureSensor::open();
         let autostart = Autostart::for_current_user()
             .inspect_err(|error| debug_log(&format!("autostart unavailable: {error:#}")))
             .ok();
         Self {
             theme: TaskbarTheme::current(),
             icons: TrayIcons::new(hwnd),
-            temperature: temperature_sensor.read(),
-            temperature_sensor,
+            cpu_temperature: cpu_temperature_sensor.read(),
+            cpu_temperature_sensor,
+            gpu_temperature: gpu_temperature_sensor.read(),
+            gpu_temperature_sensor,
             power_sensor,
             power: None,
             devices: Vec::new(),
@@ -54,10 +61,11 @@ impl App {
         }
     }
 
-    pub fn refresh_cpu(&mut self) {
-        self.temperature = self.temperature_sensor.read();
+    pub fn refresh_processors(&mut self) {
+        self.cpu_temperature = self.cpu_temperature_sensor.read();
+        self.gpu_temperature = self.gpu_temperature_sensor.read();
         self.power = self.power_sensor.as_mut().and_then(CpuPowerSensor::read);
-        self.show_cpu_icons();
+        self.show_processor_icons();
     }
 
     pub fn refresh_bluetooth(&mut self) {
@@ -86,7 +94,7 @@ impl App {
     /// Theme or display settings changed: colours or icon size may differ now.
     pub fn redraw(&mut self) {
         self.theme = TaskbarTheme::current();
-        self.show_cpu_icons();
+        self.show_processor_icons();
         self.show_bluetooth_icons();
     }
 
@@ -96,7 +104,7 @@ impl App {
     }
 
     pub fn needs_elevation(&self) -> bool {
-        self.temperature == TemperatureReading::NeedsElevation
+        self.cpu_temperature == TemperatureReading::NeedsElevation
     }
 
     /// Actions only: readings live in the icon tooltips, where they cannot be mistaken for
@@ -152,22 +160,41 @@ impl App {
         }
     }
 
-    fn show_cpu_icons(&mut self) {
+    fn show_processor_icons(&mut self) {
         let size = icon_size();
-        if self.temperature == TemperatureReading::Unsupported {
-            self.icons.hide(TrayIconId::CPU_TEMPERATURE);
-        } else {
-            let spec = temperature_icon(self.temperature, self.theme);
-            self.show(
-                TrayIconId::CPU_TEMPERATURE,
-                spec,
-                temperature_text(self.temperature),
-                size,
-            );
-        }
+        self.show_temperature(
+            TrayIconId::CPU_TEMPERATURE,
+            self.cpu_temperature,
+            cpu_temperature_icon(self.cpu_temperature, self.theme),
+            "CPU temperature",
+            size,
+        );
+        self.show_temperature(
+            TrayIconId::GPU_TEMPERATURE,
+            self.gpu_temperature,
+            gpu_temperature_icon(self.gpu_temperature, self.theme),
+            "GPU temperature",
+            size,
+        );
         if self.power_sensor.is_some() {
             let spec = power_icon(self.power, self.theme);
             self.show(TrayIconId::CPU_POWER, spec, power_text(self.power), size);
+        }
+    }
+
+    /// A machine without the sensor gets no icon at all.
+    fn show_temperature(
+        &mut self,
+        id: TrayIconId,
+        reading: TemperatureReading,
+        spec: IconSpec,
+        name: &str,
+        size: i32,
+    ) {
+        if reading == TemperatureReading::Unsupported {
+            self.icons.hide(id);
+        } else {
+            self.show(id, spec, temperature_text(name, reading), size);
         }
     }
 
@@ -215,14 +242,14 @@ fn icon_size() -> i32 {
     unsafe { GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem()) }
 }
 
-fn temperature_text(reading: TemperatureReading) -> String {
+fn temperature_text(name: &str, reading: TemperatureReading) -> String {
     match reading {
-        TemperatureReading::Value(celsius) => format!("CPU temperature: {celsius}"),
+        TemperatureReading::Value(celsius) => format!("{name}: {celsius}"),
         TemperatureReading::NeedsElevation => {
-            "CPU temperature: needs administrator rights (see menu)".to_owned()
+            format!("{name}: needs administrator rights (see menu)")
         }
-        TemperatureReading::Unavailable => "CPU temperature: no data".to_owned(),
-        TemperatureReading::Unsupported => "CPU temperature: not supported on this PC".to_owned(),
+        TemperatureReading::Unavailable => format!("{name}: no data"),
+        TemperatureReading::Unsupported => format!("{name}: not supported on this PC"),
     }
 }
 

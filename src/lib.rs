@@ -1,4 +1,5 @@
-//! Tray indicators for Windows: Bluetooth battery levels, CPU temperature and CPU package power.
+//! Tray indicators for Windows: Bluetooth battery levels, CPU and GPU temperature, CPU
+//! package power.
 
 mod app;
 mod autostart_request;

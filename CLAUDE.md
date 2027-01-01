@@ -4,6 +4,7 @@ Windows tray app (Rust, plain Win32 via the `windows` crate) that shows numeric 
 
 - battery level of every connected Bluetooth device that reports one;
 - CPU temperature;
+- GPU temperature;
 - CPU package power.
 
 Priorities: it must work reliably and stay cheap — no async runtime, no GUI framework, no
@@ -38,16 +39,16 @@ running `tray-info.exe` first. Diagnostics go to `OutputDebugString` (view with 
   pure HID++ protocol; `hidpp_batteries.rs` keeps one channel per connected Logitech device.
 - `src/render/` — icon look: `palette.rs` maps readings to an `IconSpec` — `Ring` (Segoe Fluent
   Icons device symbol inside a level ring, for batteries) or `Reading` (small symbol top-left,
-  12 px Tahoma digits bottom-right, like Core Temp's, for CPU readings); `icon_painter.rs`
+  12 px Tahoma digits bottom-right, like Core Temp's, for CPU and GPU readings); `icon_painter.rs`
   rasterises a spec into an `HICON` on a `Canvas` (anti-aliased ring, GDI text masks → alpha).
   For variable fonts (Segoe UI, Bahnschrift) GDI picks the weight by the named instance in the
   family name ("Segoe UI Light"), not by `lfWeight`.
 - `src/tray/` — `Shell_NotifyIcon` wrappers, stable icon ids, popup menu (actions only; readings
   live in the tooltips).
 - `src/win/` — thin safe wrappers: configuration manager (`DevNode`, device interface lists),
-  overlapped HID I/O (`HidDevice`, `OverlappedTransfer`), PDH counters, WMI method calls,
-  autostart (Task Scheduler logon task with highest privileges), single instance mutex,
-  elevation relaunch, debug log.
+  overlapped HID I/O (`HidDevice`, `OverlappedTransfer`), `GraphicsAdapter` (D3DKMT), PDH
+  counters, WMI method calls, autostart (Task Scheduler logon task with highest privileges),
+  single instance mutex, elevation relaunch, debug log.
 - `src/autostart_request.rs` — `--set-autostart on|off <user>`: registering an elevated task
   needs admin rights, so the unelevated app starts an elevated copy of itself with this request;
   that copy changes the task and exits.
@@ -60,6 +61,12 @@ running `tray-info.exe` first. Diagnostics go to `OutputDebugString` (view with 
 | BT battery + charging (Logitech) | HID++ 2.0 over the vendor HID collection (usage page `0xFF43`, 20-byte reports) of `HID\{00001812-…}_Dev_VID&02046d_…_<addr>&ColNN`: root `getFeature(0x1004)` → `UNIFIED_BATTERY.getStatus` (percent, level range, charging state) plus the status events the device sends itself; fallback to the row above | user |
 | CPU power | PDH `\Energy Meter(*)\Power`, instance `RAPL_Package<N>_PKG`, milliwatts (EMI driver) | user |
 | CPU temp | `root\WMI` `LENOVO_OTHER_METHOD.GetFeatureValue(IDs=0x05040000)` → `value` (Lenovo Legion EC, 2022+ models); fallback `LENOVO_GAMEZONE_DATA.GetCPUTemp` → `Data` for older models (newer ones answer 0 there) | admin |
+| GPU temp | `D3DKMTQueryAdapterInfo(KMTQAITYPE_ADAPTERPERFDATA)` → `Temperature`, tenths of °C, the hottest adapter; adapters without a sensor report 0 | user |
+
+GPU temperature comes from the display stack, like in Task Manager, and not from NVML/ADL: it is
+vendor-neutral and needs no vendor DLL. Adapters are opened anew for each reading (~15 µs), so
+driver restarts need no recovery and no handle to a sleeping hybrid GPU is held. The icon appears
+once a GPU has reported a temperature and shows `--` while it reports none.
 
 Windows has no unprivileged, generic CPU temperature API: ACPI thermal zones are often missing
 and MSR access needs a kernel driver. Other vendors/machines need their own `CpuTemperatureSensor`

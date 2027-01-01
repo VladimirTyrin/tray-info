@@ -1,9 +1,9 @@
 # tray-info
 
 A tiny Windows 11 tray app that keeps an eye on what you otherwise have to dig for: how much
-charge your Bluetooth mouse, keyboard and headphones have left, and how hot and power-hungry the
-CPU is right now. Everything sits in the notification area next to the clock, updates by itself
-and never needs a window.
+charge your Bluetooth mouse, keyboard and headphones have left, how hot and power-hungry the CPU
+is right now, and how hot the GPU is. Everything sits in the notification area next to the clock,
+updates by itself and never needs a window.
 
 ![tray-info icons on the taskbar](docs/tray.png)
 
@@ -20,6 +20,9 @@ and never needs a window.
   from the device, fresher than the one Windows caches. Reading the level never opens an extra
   connection to the device, so watching it costs the device no battery.
 - **CPU temperature** in °C — white normally, amber from 75 °C, red from 90 °C.
+- **GPU temperature** in °C, next to a graphics card symbol — white normally, amber from 75 °C,
+  red from 85 °C, because graphics cards slow down earlier than processors. With several GPUs it
+  is the hottest one.
 - **CPU package power** in W — the whole processor's draw, handy to see what a background task
   or a game costs.
 
@@ -29,8 +32,8 @@ or dark theme and stay sharp at any display scaling.
 The app can start with Windows, and then it starts with administrator rights without a UAC
 prompt (CPU temperature needs them, see below).
 
-It is meant to be invisible in every other sense too: ~240 KB executable, one thread, about 6 MB
-of memory, and it wakes up only every 2 s for the CPU and every 15 s for Bluetooth.
+It is meant to be invisible in every other sense too: ~280 KB executable, one thread, about 6 MB
+of memory, and it wakes up only every 2 s for the CPU and GPU and every 15 s for Bluetooth.
 
 ## Download
 
@@ -46,12 +49,15 @@ Settings → Personalization → Taskbar → Other system tray icons → enable 
 - Windows 11. Windows 10 (1703+) runs it too, but without the symbols: their font, Segoe
   Fluent Icons, ships with Windows 11 only.
 - CPU power needs the Windows Energy Meter driver, present on most Intel machines.
+- GPU temperature comes from Windows itself (the source Task Manager uses), for any vendor whose
+  driver reports it, without administrator rights. The icon is hidden when no driver does, as is
+  common for integrated graphics, and shows `--` while the GPU gives no reading.
 - CPU temperature: Windows has no unprivileged generic API for it. The app reads it from
   Lenovo's firmware WMI methods (`LENOVO_OTHER_METHOD.GetFeatureValue`, or
   `LENOVO_GAMEZONE_DATA.GetCPUTemp` on older models), so it works on Lenovo Legion laptops and
   only with administrator rights. Without them the icon shows `--` and the menu offers a restart
-  as administrator; autostart runs it elevated. On other machines the temperature icon is
-  hidden.
+  as administrator; autostart runs it elevated. On other machines the CPU temperature icon
+  is hidden.
 
 ## Build
 

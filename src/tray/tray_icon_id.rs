@@ -11,6 +11,7 @@ const BLUETOOTH_RANGE: u32 = 0x1000_0000;
 impl TrayIconId {
     pub const CPU_TEMPERATURE: Self = Self(1);
     pub const CPU_POWER: Self = Self(2);
+    pub const GPU_TEMPERATURE: Self = Self(3);
 
     /// Derived from the low 28 bits of the address: stable per device across restarts.
     pub fn bluetooth(address: BluetoothAddress) -> Self {
@@ -39,5 +40,6 @@ mod tests {
         assert!(id.is_bluetooth());
         assert!(!TrayIconId::CPU_TEMPERATURE.is_bluetooth());
         assert!(!TrayIconId::CPU_POWER.is_bluetooth());
+        assert!(!TrayIconId::GPU_TEMPERATURE.is_bluetooth());
     }
 }

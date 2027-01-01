@@ -12,7 +12,7 @@ mod typeface;
 pub use icon_painter::paint_icon;
 pub use icon_spec::IconSpec;
 pub use owned_icon::OwnedIcon;
-pub use palette::{battery_icon, power_icon, temperature_icon};
+pub use palette::{battery_icon, cpu_temperature_icon, gpu_temperature_icon, power_icon};
 pub use rgb::Rgb;
 pub use symbol::Symbol;
 pub use taskbar_theme::TaskbarTheme;
